@@ -1,5 +1,6 @@
 const express = require("express");
 const cors = require("cors");
+const Joi = require("joi");
 
 const app = express();
 
@@ -60,8 +61,66 @@ const studies = [
     }
 ];
 
+const usefulLinks = [
+    {
+        "_id": 1,
+        "title": "iCivics",
+        "description": "Games and civic learning",
+        "url": "https://www.icivics.org/games"
+    },
+    {
+        "_id": 2,
+        "title": "Khan Academy History",
+        "description": "U.S. history review",
+        "url": "https://www.khanacademy.org/humanities/us-history"
+    },
+    {
+        "_id": 3,
+        "title": "Crash Course U.S. History",
+        "description": "History videos",
+        "url": "https://thecrashcourse.com/topic/ushistory/"
+    },
+    {
+        "_id": 4,
+        "title": "National Archives",
+        "description": "Founding documents",
+        "url": "https://www.archives.gov/founding-docs"
+    }
+];
+
+const validateResource = (resource) => {
+    const schema = Joi.object({
+        title: Joi.string().trim().min(3).max(80).required(),
+        description: Joi.string().trim().min(10).max(500).required(),
+        url: Joi.string().trim().max(500).pattern(/^https?:\/\/[a-z0-9.-]+\.[a-z]{2,}(?::\d{1,5})?(?:[/?#][^\s]*)?$/i).required()
+    }).required();
+
+    return schema.validate(resource);
+};
+
 app.get("/api/studies", (req, res) => {
-    res.json(studies);
+    res.send(studies);
+});
+
+app.get("/api/useful-links", (req, res) => {
+    res.send(usefulLinks);
+});
+
+app.post("/api/useful-links", (req, res) => {
+    const result = validateResource(req.body);
+
+    if (result.error) {
+        res.status(400).json({
+            message: result.error.details[0].message
+        });
+        return;
+    }
+
+    const resource = result.value;
+    resource._id = usefulLinks.length + 1;
+
+    usefulLinks.push(resource);
+    res.status(201).send(resource);
 });
 
 const port = process.env.PORT || 3001;
