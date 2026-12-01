@@ -92,10 +92,29 @@ const validateResource = (resource) => {
     const schema = Joi.object({
         title: Joi.string().trim().min(3).max(80).required(),
         description: Joi.string().trim().min(10).max(500).required(),
-        url: Joi.string().trim().max(500).pattern(/^https?:\/\/[a-z0-9.-]+\.[a-z]{2,}(?::\d{1,5})?(?:[/?#][^\s]*)?$/i).required()
+        url: Joi.string()
+            .trim()
+            .max(500)
+            .pattern(/^https?:\/\/[a-z0-9.-]+\.[a-z]{2,}(?::\d{1,5})?(?:[/?#][^\s]*)?$/i)
+            .required()
     }).required();
 
     return schema.validate(resource);
+};
+
+// IDs keep increasing even after resources are deleted.
+let nextResourceId = Math.max(
+    0,
+    ...usefulLinks.map((link) => link._id)
+) + 1;
+
+const validateResourceId = (id) => {
+    return Joi.number()
+        .integer()
+        .positive()
+        .max(Number.MAX_SAFE_INTEGER)
+        .required()
+        .validate(id);
 };
 
 app.get("/api/studies", (req, res) => {
@@ -110,17 +129,83 @@ app.post("/api/useful-links", (req, res) => {
     const result = validateResource(req.body);
 
     if (result.error) {
-        res.status(400).json({
+        return res.status(400).json({
             message: result.error.details[0].message
         });
-        return;
     }
 
-    const resource = result.value;
-    resource._id = usefulLinks.length + 1;
+    const resource = {
+        ...result.value,
+        _id: nextResourceId++
+    };
 
     usefulLinks.push(resource);
-    res.status(201).send(resource);
+
+    return res.status(201).json(resource);
+});
+
+app.put("/api/useful-links/:id", (req, res) => {
+    const idResult = validateResourceId(req.params.id);
+
+    if (idResult.error) {
+        return res.status(400).json({
+            message: "Invalid resource ID."
+        });
+    }
+
+    const index = usefulLinks.findIndex(
+        (link) => link._id === idResult.value
+    );
+
+    if (index === -1) {
+        return res.status(404).json({
+            message: "Resource not found."
+        });
+    }
+
+    const result = validateResource(req.body);
+
+    if (result.error) {
+        return res.status(400).json({
+            message: result.error.details[0].message
+        });
+    }
+
+    const resource = {
+        ...result.value,
+        _id: idResult.value
+    };
+
+    usefulLinks[index] = resource;
+
+    return res.status(200).json(resource);
+});
+
+app.delete("/api/useful-links/:id", (req, res) => {
+    const idResult = validateResourceId(req.params.id);
+
+    if (idResult.error) {
+        return res.status(400).json({
+            message: "Invalid resource ID."
+        });
+    }
+
+    const index = usefulLinks.findIndex(
+        (link) => link._id === idResult.value
+    );
+
+    if (index === -1) {
+        return res.status(404).json({
+            message: "Resource not found."
+        });
+    }
+
+    const [resource] = usefulLinks.splice(index, 1);
+
+    return res.status(200).json({
+        message: "Resource deleted successfully.",
+        _id: resource._id
+    });
 });
 
 const port = process.env.PORT || 3001;
