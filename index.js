@@ -1,12 +1,11 @@
+require("dotenv").config();
+
 const express = require("express");
 const cors = require("cors");
 const Joi = require("joi");
+const mongoose = require("mongoose");
 
 const app = express();
-
-app.use(cors());
-app.use(express.json());
-app.use(express.static("public"));
 
 const studies = [
     {
@@ -210,6 +209,23 @@ app.delete("/api/useful-links/:id", (req, res) => {
 
 const port = process.env.PORT || 3001;
 
-app.listen(port, "0.0.0.0", () => {
-    console.log(`Server is running on port ${port}`);
-});
+const startServer = async () => {
+    try {
+        if (!process.env.MONGODB_URI) {
+            throw new Error("MONGODB_URI is missing from .env");
+        }
+
+        await mongoose.connect(process.env.MONGODB_URI);
+
+        console.log("Connected to MongoDB.");
+
+        app.listen(port, "0.0.0.0", () => {
+            console.log(`Thank god nothing is broken ${port}`);
+        });
+    } catch (error) {
+        console.error("Server is cooked buddy:", error.message);
+        process.exit(1);
+    }
+};
+
+startServer();
