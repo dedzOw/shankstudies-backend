@@ -4,8 +4,60 @@ const express = require("express");
 const cors = require("cors");
 const Joi = require("joi");
 const mongoose = require("mongoose");
+const multer = require("multer");
+const fs = require("fs");
+const path = require("path");
 
 const app = express();
+
+app.use(express.static("public"));
+app.use(express.json());
+app.use(cors());
+
+fs.mkdirSync("./public/images/", { recursive: true });
+
+const storage = multer.diskStorage({
+    destination: (req, file, cb) => {
+        cb(null, "./public/images/");
+    },
+    filename: (req, file, cb) => {
+        const filename = Date.now() + "-" +
+            Math.round(Math.random() * 1E9) +
+            path.extname(file.originalname).toLowerCase();
+
+        cb(null, filename);
+    }
+});
+
+const upload = multer({
+    storage: storage,
+    limits: {
+        fileSize: 5 * 1024 * 1024
+    },
+    fileFilter: (req, file, cb) => {
+        const validType = [
+            "image/jpeg",
+            "image/png",
+            "image/gif",
+            "image/webp"
+        ].includes(file.mimetype);
+
+        const validExtension = /\.(jpg|jpeg|png|gif|webp)$/i.test(
+            file.originalname
+        );
+
+        if (!validType || !validExtension) {
+            const error = new Error(
+                "Choose a JPG, PNG, GIF, or WebP picture."
+            );
+
+            error.status = 400;
+            return cb(error);
+        }
+
+        cb(null, true);
+    }
+});
 
 const studies = [
     {
@@ -60,32 +112,14 @@ const studies = [
     }
 ];
 
-const usefulLinks = [
-    {
-        "_id": 1,
-        "title": "iCivics",
-        "description": "Games and civic learning",
-        "url": "https://www.icivics.org/games"
-    },
-    {
-        "_id": 2,
-        "title": "Khan Academy History",
-        "description": "U.S. history review",
-        "url": "https://www.khanacademy.org/humanities/us-history"
-    },
-    {
-        "_id": 3,
-        "title": "Crash Course U.S. History",
-        "description": "History videos",
-        "url": "https://thecrashcourse.com/topic/ushistory/"
-    },
-    {
-        "_id": 4,
-        "title": "National Archives",
-        "description": "Founding documents",
-        "url": "https://www.archives.gov/founding-docs"
-    }
-];
+const resourceSchema = new mongoose.Schema({
+    title: String,
+    description: String,
+    url: String,
+    main_image: String
+});
+
+const Resource = mongoose.model("Resource", resourceSchema);
 
 const validateResource = (resource) => {
     const schema = Joi.object({
@@ -101,17 +135,10 @@ const validateResource = (resource) => {
     return schema.validate(resource);
 };
 
-// IDs keep increasing even after resources are deleted.
-let nextResourceId = Math.max(
-    0,
-    ...usefulLinks.map((link) => link._id)
-) + 1;
-
 const validateResourceId = (id) => {
-    return Joi.number()
-        .integer()
-        .positive()
-        .max(Number.MAX_SAFE_INTEGER)
+    return Joi.string()
+        .hex()
+        .length(24)
         .required()
         .validate(id);
 };
@@ -120,11 +147,13 @@ app.get("/api/studies", (req, res) => {
     res.send(studies);
 });
 
-app.get("/api/useful-links", (req, res) => {
-    res.send(usefulLinks);
+app.get("/api/useful-links", async (req, res) => {
+    const resources = await Resource.find();
+
+    res.send(resources);
 });
 
-app.post("/api/useful-links", (req, res) => {
+app.post("/api/useful-links", upload.single("img"), async (req, res) => {
     const result = validateResource(req.body);
 
     if (result.error) {
@@ -133,17 +162,28 @@ app.post("/api/useful-links", (req, res) => {
         });
     }
 
-    const resource = {
-        ...result.value,
-        _id: nextResourceId++
-    };
+    if (!req.file) {
+        return res.status(400).json({
+            message: "Please choose a picture for the resource."
+        });
+    }
 
-    usefulLinks.push(resource);
+    const resource = new Resource({
+        title: result.value.title,
+        description: result.value.description,
+        url: result.value.url
+    });
 
-    return res.status(201).json(resource);
+    if (req.file) {
+        resource.main_image = req.file.filename;
+    }
+
+    const newResource = await resource.save();
+
+    return res.status(201).json(newResource);
 });
 
-app.put("/api/useful-links/:id", (req, res) => {
+app.put("/api/useful-links/:id", upload.single("img"), async (req, res) => {
     const idResult = validateResourceId(req.params.id);
 
     if (idResult.error) {
@@ -152,16 +192,6 @@ app.put("/api/useful-links/:id", (req, res) => {
         });
     }
 
-    const index = usefulLinks.findIndex(
-        (link) => link._id === idResult.value
-    );
-
-    if (index === -1) {
-        return res.status(404).json({
-            message: "Resource not found."
-        });
-    }
-
     const result = validateResource(req.body);
 
     if (result.error) {
@@ -170,17 +200,33 @@ app.put("/api/useful-links/:id", (req, res) => {
         });
     }
 
-    const resource = {
-        ...result.value,
-        _id: idResult.value
+    const fieldsToUpdate = {
+        title: result.value.title,
+        description: result.value.description,
+        url: result.value.url
     };
 
-    usefulLinks[index] = resource;
+    if (req.file) {
+        fieldsToUpdate.main_image = req.file.filename;
+    }
+
+    const success = await Resource.updateOne(
+        { _id: idResult.value },
+        fieldsToUpdate
+    );
+
+    if (success.matchedCount === 0) {
+        return res.status(404).json({
+            message: "Resource not found."
+        });
+    }
+
+    const resource = await Resource.findById(idResult.value);
 
     return res.status(200).json(resource);
 });
 
-app.delete("/api/useful-links/:id", (req, res) => {
+app.delete("/api/useful-links/:id", async (req, res) => {
     const idResult = validateResourceId(req.params.id);
 
     if (idResult.error) {
@@ -189,21 +235,45 @@ app.delete("/api/useful-links/:id", (req, res) => {
         });
     }
 
-    const index = usefulLinks.findIndex(
-        (link) => link._id === idResult.value
+    const resource = await Resource.findByIdAndDelete(
+        idResult.value
     );
 
-    if (index === -1) {
+    if (!resource) {
         return res.status(404).json({
             message: "Resource not found."
         });
     }
 
-    const [resource] = usefulLinks.splice(index, 1);
-
     return res.status(200).json({
         message: "Resource deleted successfully.",
         _id: resource._id
+    });
+});
+
+app.use((error, req, res, next) => {
+    if (res.headersSent) {
+        return next(error);
+    }
+
+    if (error instanceof multer.MulterError) {
+        return res.status(400).json({
+            message: error.code === "LIMIT_FILE_SIZE"
+                ? "The picture must be 5 MB or smaller."
+                : "Please upload one picture using the picture field."
+        });
+    }
+
+    if (error.status === 400) {
+        return res.status(400).json({
+            message: error.message
+        });
+    }
+
+    console.error(error.message);
+
+    return res.status(500).json({
+        message: "Could not complete the request. Please try again."
     });
 });
 
